@@ -1,50 +1,108 @@
-# HomeSpace — Smart Contracts
+<div align="center">
 
-Registry ghi nhận hash PDF hợp đồng đã ký; EthPayment xử lý thanh toán gói hội viên bằng Sepolia ETH. Cả hai dùng **Foundry + Solidity + OpenZeppelin + Sepolia**. Bạn tự chạy các lệnh trong tài liệu triển khai và kiểm tra; repo không tự deploy.
+# HomeSpace Smart Contracts
 
-## Contract và dữ liệu
+**On-chain proof of signed rental contracts and ETH membership payments.**
 
-`ContractDocumentRegistry` cho owner đăng ký một lần `documentId → documentHash + registeredAt`. Không có update/delete, giữ tiền, NFT hoặc logic thanh toán.
+**English** · [Tiếng Việt](README.vi.md)
 
-| ABI | Ý nghĩa |
+![Solidity 0.8.30](https://img.shields.io/badge/Solidity%200.8.30-2563eb?style=flat-square) ![Foundry](https://img.shields.io/badge/Foundry-2563eb?style=flat-square) ![OpenZeppelin](https://img.shields.io/badge/OpenZeppelin-2563eb?style=flat-square) ![Sepolia](https://img.shields.io/badge/Sepolia-2563eb?style=flat-square) ![Last commit](https://img.shields.io/github/last-commit/homespace-platform/hs-smart-contract-blockchain?style=flat-square&label=last%20commit) ![Commits](https://img.shields.io/github/commit-activity/t/homespace-platform/hs-smart-contract-blockchain?style=flat-square&label=commits)
+
+</div>
+
+---
+
+## Overview
+
+Two contracts built and tested with Foundry. `ContractDocumentRegistry` lets the owner register the SHA-256 hash of each fully signed PDF once, with case lineage for deposit, lease and amendment documents; anyone can verify a hash. `EthPayment` processes membership payments in Sepolia ETH. No personal data or documents are stored on-chain.
+
+## Key features
+
+- **Immutable registry** — write-once `documentId → documentHash`, no update or delete.
+- **Case lineage** — links deposit, lease and amendments by `caseId`.
+- **Two-step ownership** — OpenZeppelin `Ownable2Step`.
+- **ETH membership payment** with signed quotes.
+
+## Role in the platform
+
+| | |
 |---|---|
-| `registerDocumentWithLineage(bytes32,bytes32,bytes32,uint8)` | Owner ghi proof cùng mã hồ sơ và loại văn bản: 1=cọc, 2=thuê, 3=phụ lục |
-| `caseIds(bytes32)`, `documentKinds(bytes32)` | Đọc mã hồ sơ và loại văn bản của một proof |
-| `caseDeposits(bytes32)`, `caseLeases(bytes32)` | Đọc ID HĐ cọc/HĐ thuê duy nhất của hồ sơ; phụ lục cùng `caseId` thuộc HĐ thuê này |
-| `registerDocument(bytes32,bytes32)` | Hàm cũ để thử proof đơn lẻ; không ghi quan hệ hồ sơ |
-| `documents(bytes32)` | Trả `(bytes32 documentHash,uint256 registeredAt)`; ID chưa tồn tại trả zero |
-| `verifyDocument(bytes32,bytes32)` | ID tồn tại và hash khớp mới trả `true` |
-| `owner()`, `pendingOwner()` | Owner hiện tại và owner chờ nhận quyền |
-| `transferOwnership(address)`, `acceptOwnership()` | Chuyển quyền ghi qua hai bước OpenZeppelin |
+| **Port / endpoint** | `n/a` |
+| **Depends on** | Sepolia RPC |
+| **Used by** | hs-core-api (registers proofs and verifies payments) |
+| **Deployment** | Manual `forge script` deployment |
 
-Event `DocumentRegistered` chứa ID, hash, địa chỉ ghi và timestamp block. `registeredAt` **không phải** thời điểm ký SmartCA.
-Event `DocumentLineageRegistered` cho phép lọc các tài liệu theo `caseId` trên chain; trường `documentKind` phân biệt cọc/thuê/phụ lục.
+### Architecture
 
-- `documentId`: mã ngẫu nhiên opaque `bytes32` cho **một file PDF**. Backend lưu liên kết với `ContractDocument.id`, contract và revision trong database. Không dùng CCCD, email hoặc tài khoản ngân hàng làm ID public.
-- `documentHash`: SHA-256 của **đúng bytes PDF `SIGNED_FINAL`**, không phải JSON, URL hoặc PDF render lại. Contract nhận hash do owner cung cấp; nó không tự đọc file hay chứng minh nội dung hợp đồng đúng.
-- `caseId`: SHA-256 của chuỗi `homespace:case:<rentalRequestId>`; ba loại PDF của cùng yêu cầu thuê dùng chung mã này. `documentKind` phân biệt cọc (1), thuê (2), phụ lục (3). Registry chỉ cho một HĐ cọc và một HĐ thuê trong mỗi `caseId`; phụ lục chỉ ghi được sau HĐ thuê, nên có thể tra HĐ gốc qua `caseLeases(caseId)`. Backend vẫn quản lý trạng thái ký và ngày có hiệu lực.
-- PDF và thông tin cá nhân giữ ở storage private. Phụ lục/phiên bản mới sau này có proof riêng, giữ proof cũ.
-- Retry gặp `DocumentAlreadyRegistered`: đọc `documents(id)` và so sánh hash; không đổi ID để che một lần retry. Hash snapshot hiện có trong backend không phải hash PDF.
+```mermaid
+flowchart LR
+    web["Web<br/>Next.js"] & mobile["Mobile<br/>Expo"] & admin["Admin<br/>React + Vite"] --> gw["API Gateway<br/>:8080"]
+    gw --> core["Core API<br/>:8081"] & ai["AI Service<br/>:8084"] & chat["Chat<br/>:8082"] & news["News<br/>:8083"] & notif["Notification<br/>:8085"]
+    gw -. discovery .-> eureka["Discovery<br/>:8761"]
+    kc["Keycloak"] -. JWT .-> gw
+    core --> pg[("PostgreSQL")] & redis[("Redis")]
+    core --> chain["Smart contracts<br/>Sepolia"]
+    ai --> pgv[("pgvector")] & mongo[("MongoDB")]
+    ai -. price model .- ml["Machine learning lab"]
+    chat & news & notif --> mongo
+    core & chat & news & kc --> kafka{{"Kafka"}} --> notif
+    classDef cur fill:#2563eb,stroke:#1e3a8a,color:#fff,stroke-width:3px
+    class chain cur
+```
 
-## Hướng dẫn thực hành
+## Tech stack
 
-Chạy theo thứ tự, dùng PowerShell tại thư mục `hs-smart-contract-blockchain`:
+| Layer | Technology |
+|---|---|
+| Language | Solidity 0.8.30 (EVM Cancun) |
+| Toolchain | Foundry (forge, cast) |
+| Libraries | OpenZeppelin Contracts |
+| Network | Ethereum Sepolia |
 
-1. [ContractDocumentRegistry](CONTRACT_DOCUMENT_REGISTRY.md): deploy, verify source, kiểm tra bytecode/owner và proof PDF sau deploy.
-2. [EthPayment](ETH_PAYMENT.md): deploy, kiểm tra contract, thử thanh toán và đối chiếu ABI.
+## Getting started
 
-Hai contract có địa chỉ riêng; backend cấu hình từng địa chỉ bằng biến môi trường tương ứng.
+**Prerequisites:** [Foundry](https://getfoundry.sh/). Clone with submodules: `git clone --recurse-submodules`.
 
-Mỗi bước giải thích mục đích, hàm Solidity, tham số và output dự kiến trước khối PowerShell; trong khối chỉ giữ comment tổng quát. Output có ví dụ minh họa, cách đọc kết quả và phân biệt lỗi với trường hợp thành công không in gì. Các lệnh cùng bước được gom để chạy chung; phần nhập giá trị, gửi transaction và đọc kết quả được tách riêng. Tài liệu test có cách lưu proof để mở terminal mới kiểm tra lại.
+**Run locally**
 
-Các lệnh `cast send` trong bài test gửi transaction và tốn Sepolia ETH. Các lệnh `cast code`/`cast call` chỉ đọc, không tốn gas.
+```bash
+forge build
+```
 
-## Quyền ghi và giới hạn
+**Test and build**
 
-- Chỉ owner ghi; ai cũng đọc được. Khóa owner là nguồn xác nhận đầu vào, cần bảo vệ như khóa backend.
-- Đổi ví bằng `transferOwnership(newOwner)`, sau đó ví mới gọi `acceptOwnership()`. Proof cũ giữ nguyên; owner cũ mất quyền ghi khi owner mới chấp nhận.
-- **Không gọi `renounceOwnership()`**: hàm OpenZeppelin kế thừa này đặt owner bằng zero và vĩnh viễn ngừng ghi proof mới; proof cũ vẫn đọc được.
-- Không lưu PII, PDF hoặc URL private trên public chain. Hash không chứng minh quyền sở hữu nhà, tiền đã chuyển hoặc giá trị pháp lý của hợp đồng; vẫn cần kiểm tra chữ ký số.
-- Backend dùng `registerDocumentWithLineage` cho PDF ký đủ sau khi cấu hình **địa chỉ registry mới**. Registry cũ không hỗ trợ ABI này; phải deploy lại rồi cập nhật `CONTRACT_DOCUMENT_REGISTRY_ADDRESS` thủ công. Registry không giữ ETH; thanh toán gói hội viên dùng `EthPayment` riêng.
+```bash
+forge test
+forge fmt --check
+```
 
-Tài liệu: [Foundry](https://getfoundry.sh/), [OpenZeppelin access control](https://docs.openzeppelin.com/contracts/5.x/access-control), [Ethereum networks](https://ethereum.org/en/developers/docs/networks/), [Etherscan verification](https://docs.etherscan.io/contract-verification/verify-with-foundry).
+## Configuration
+
+Deployment keys and RPC URLs are read from `.env` (see `.env.example`). Deployment is manual and costs Sepolia ETH; follow the step-by-step guides. Never commit private keys.
+
+## Project structure
+
+| Path | Description |
+|---|---|
+| `src/` | Solidity contracts |
+| `test/` | Foundry tests |
+| `script/` | Deployment scripts |
+| `lib/` | Dependencies (submodules) |
+
+## Documentation
+
+- [Registry deployment and verification](CONTRACT_DOCUMENT_REGISTRY.md)
+- [EthPayment deployment and testing](ETH_PAYMENT.md)
+- [Full contract reference (ABI, limits, ownership)](docs/DEV_NOTES.md)
+
+## Related repositories
+
+[`hs-core-api`](https://github.com/homespace-platform/hs-core-api) · [`hs-admin-portal`](https://github.com/homespace-platform/hs-admin-portal)
+
+---
+
+<div align="center">
+
+Part of **[HomeSpace Platform](https://github.com/homespace-platform)**
+
+</div>
